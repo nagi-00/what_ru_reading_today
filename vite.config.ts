@@ -12,13 +12,13 @@ export default defineConfig({
   base: "./",
   server: {
     port: 5173,
-    // Proxy Aladin TTB OpenAPI to sidestep CORS when running from the browser.
-    // Front-end calls "/aladin-api/ItemSearch.aspx"; Vite forwards to aladin.co.kr.
+    // Proxy Kakao Book Search to avoid CORS when running in a plain browser.
+    // Front-end calls "/kakao-api/v3/search/book"; Vite forwards it to dapi.kakao.com.
     proxy: {
-      "/aladin-api": {
-        target: "https://www.aladin.co.kr",
+      "/kakao-api": {
+        target: "https://dapi.kakao.com",
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/aladin-api/, "/ttb/api"),
+        rewrite: (p) => p.replace(/^\/kakao-api/, ""),
       },
     },
   },

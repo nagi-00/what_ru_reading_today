@@ -27,47 +27,42 @@ function createWindow() {
   }
 }
 
-// ---- Aladin TTB OpenAPI proxy (keeps the key in the main process, no CORS) ----
+// ---- Kakao Book Search proxy (avoids CORS and keeps key in main process) ----
 ipcMain.handle(
-  "aladin:call",
-  async (
-    _evt,
-    payload: { path: string; params: Record<string, string | number>; ttbKey: string },
-  ) => {
-    const { path: apiPath, params, ttbKey } = payload;
-    if (!ttbKey) throw new Error("Aladin TTB 키가 설정되지 않았습니다.");
-    if (!apiPath) throw new Error("Aladin API 경로가 없습니다.");
+  "kakao:searchBook",
+  async (_evt, payload: { query: string; apiKey: string; page?: number; size?: number; target?: string }) => {
+    const { query, apiKey, page = 1, size = 20, target } = payload;
+    if (!apiKey) throw new Error("Kakao REST API 키가 설정되지 않았습니다.");
+    if (!query?.trim()) return { documents: [], meta: { total_count: 0, is_end: true } };
 
-    const url = new URL(`https://www.aladin.co.kr/ttb/api/${apiPath}`);
-    url.searchParams.set("ttbkey", ttbKey);
-    url.searchParams.set("Output", "JS");
-    url.searchParams.set("Version", "20131101");
-    for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, String(v));
+    const url = new URL("https://dapi.kakao.com/v3/search/book");
+    url.searchParams.set("query", query);
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("size", String(size));
+    if (target) url.searchParams.set("target", target);
 
     return await new Promise((resolve, reject) => {
-      const request = net.request({ method: "GET", url: url.toString() });
+      const request = net.request({
+        method: "GET",
+        url: url.toString(),
+      });
+      request.setHeader("Authorization", `KakaoAK ${apiKey}`);
       let body = "";
       request.on("response", (response) => {
         response.on("data", (chunk) => (body += chunk.toString()));
         response.on("end", () => {
-          if (response.statusCode && response.statusCode >= 400) {
-            reject(new Error(`Aladin API error ${response.statusCode}`));
-            return;
-          }
           try {
-            resolve(JSON.parse(body));
-          } catch {
-            const idx = body.indexOf("{");
-            if (idx >= 0) {
-              try {
-                resolve(JSON.parse(body.slice(idx)));
-                return;
-              } catch (e) {
-                reject(e);
-                return;
-              }
+            const json = JSON.parse(body);
+            if (response.statusCode && response.statusCode >= 400) {
+              const msg = response.statusCode === 401 || response.statusCode === 403
+                ? "카카오 REST API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요."
+                : json?.message || `Kakao API error ${response.statusCode}`;
+              reject(new Error(msg));
+            } else {
+              resolve(json);
             }
-            reject(new Error("Aladin 응답 파싱 실패"));
+          } catch (e) {
+            reject(e);
           }
         });
         response.on("error", reject);
@@ -79,9 +74,23 @@ ipcMain.handle(
 );
 
 app.whenReady().then(() => {
-  // Allow remote images (book covers) from Kakao CDN
+  // 북카드 PNG 내보내기(html-to-image)가 카카오 표지를 fetch로 읽을 때 CORS에 막히지 않게,
+  // 표지 CDN 응답에 Access-Control-Allow-Origin만 덧붙인다. (다른 헤더는 그대로 둔다)
+  const IMAGE_CORS_HOSTS = /(^|\.)(kakaocdn\.net|daumcdn\.net|books\.google\.com|googleusercontent\.com)$/i;
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
-    cb({ responseHeaders: details.responseHeaders });
+    const headers: Record<string, string[]> = { ...details.responseHeaders };
+    try {
+      const host = new URL(details.url).hostname;
+      if (IMAGE_CORS_HOSTS.test(host)) {
+        for (const k of Object.keys(headers)) {
+          if (k.toLowerCase() === "access-control-allow-origin") delete headers[k];
+        }
+        headers["Access-Control-Allow-Origin"] = ["*"];
+      }
+    } catch {
+      // URL 파싱 실패 시 헤더를 건드리지 않는다.
+    }
+    cb({ responseHeaders: headers });
   });
   createWindow();
   app.on("activate", () => {

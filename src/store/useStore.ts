@@ -41,7 +41,7 @@ const uuid = () =>
     : `id_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
 const defaultSettings: Settings = {
-  aladinTtbKey: "",
+  kakaoApiKey: "",
   fontFamily: "Pretendard",
   themeColor: "#f2b8c6", // soft rose to echo the reference screenshot vibe
   darkMode: false,
@@ -153,7 +153,20 @@ export const useStore = create<State>()(
     }),
     {
       name: "wryrt.store.v2",
+      version: 3,
       storage: createJSONStorage(() => localStorage),
+      // v2(알라딘 TTB 키 시절)에 저장된 서재·목록은 그대로 두고,
+      // 더 이상 쓸 수 없는 TTB 키만 지우고 카카오 키 자리를 새로 만든다.
+      migrate: (persisted) => {
+        const prev = (persisted ?? {}) as Partial<State> & {
+          settings?: Partial<Settings> & { aladinTtbKey?: string };
+        };
+        const { aladinTtbKey: _legacy, ...rest } = prev.settings ?? {};
+        return {
+          ...prev,
+          settings: { ...defaultSettings, ...rest, kakaoApiKey: "" },
+        } as State;
+      },
       onRehydrateStorage: () => (state) => {
         if (state) {
           applyPalette(buildPalette(state.settings.themeColor, state.settings.darkMode));
